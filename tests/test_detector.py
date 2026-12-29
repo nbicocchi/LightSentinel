@@ -10,58 +10,74 @@ from lightsentinel.detector import (
 )
 
 
+def make_frame(width, height, bright):
+    data = bytearray(width * height)
+    for x, y in bright:
+        data[y * width + x] = 255
+    return bytes(data)
+
+
 class AnalyzeFrameTests(unittest.TestCase):
-    def test_mean_and_ratio(self):
-        metrics = analyze_frame(bytes([0, 235, 236, 100]), pixel_threshold=235)
-        self.assertAlmostEqual(metrics.mean_luma, 571 / 4)
-        self.assertAlmostEqual(metrics.bright_ratio, 0.5)
+    def test_no_bright_pixels(self):
+        metrics = analyze_frame(bytes(16), 4, 4, pixel_threshold=235)
+        self.assertEqual(metrics.blob_ratio, 0.0)
 
-    def test_below_threshold(self):
-        metrics = analyze_frame(bytes([10, 20, 30, 40]), pixel_threshold=235)
-        self.assertEqual(metrics.mean_luma, 25.0)
-        self.assertEqual(metrics.bright_ratio, 0.0)
+    def test_single_block(self):
+        bright = [(x, y) for y in range(2, 6) for x in range(2, 6)]
+        bright.append((9, 9))  # Isolated pixel does not join the blob.
+        metrics = analyze_frame(make_frame(10, 10, bright), 10, 10, 235)
+        self.assertAlmostEqual(metrics.blob_ratio, 16 / 100)
 
-    def test_zero_threshold(self):
-        metrics = analyze_frame(bytes([0, 0, 255]), pixel_threshold=0)
-        self.assertEqual(metrics.bright_ratio, 1.0)
+    def test_isolated_pixels(self):
+        frame = make_frame(5, 5, [(0, 0), (2, 2), (4, 4)])
+        metrics = analyze_frame(frame, 5, 5, 235)
+        self.assertAlmostEqual(metrics.blob_ratio, 1 / 25)
 
-    def test_empty_frame_rejected(self):
+    def test_largest_wins(self):
+        bright = [(0, 0), (1, 0), (2, 0), (3, 0)]  # Size 4.
+        bright += [(5 + x, 5 + y) for y in range(3) for x in range(3)]  # Size 9.
+        metrics = analyze_frame(make_frame(10, 10, bright), 10, 10, 235)
+        self.assertAlmostEqual(metrics.blob_ratio, 9 / 100)
+
+    def test_row_wrap(self):
+        # Row end (0,3) must not connect to next row start (1,0).
+        frame = make_frame(4, 4, [(3, 0), (0, 1)])
+        metrics = analyze_frame(frame, 4, 4, 235)
+        self.assertAlmostEqual(metrics.blob_ratio, 1 / 16)
+
+    def test_threshold_edge(self):
+        metrics = analyze_frame(bytes([234, 235, 0, 0]), 2, 2, 235)
+        self.assertAlmostEqual(metrics.blob_ratio, 1 / 4)
+
+    def test_invalid_size(self):
         with self.assertRaises(ValueError):
-            analyze_frame(b"", pixel_threshold=235)
+            analyze_frame(b"", 4, 4, 235)
+        with self.assertRaises(ValueError):
+            analyze_frame(bytes(4), 0, 4, 235)
 
 
 class GlareThresholdsTests(unittest.TestCase):
     def setUp(self):
-        self.thresholds = GlareThresholds(
-            mean_luma=160.0, pixel_luma=235, bright_ratio=0.20
-        )
+        self.thresholds = GlareThresholds(pixel_luma=235, blob_ratio=0.01)
 
-    def test_mean_triggers(self):
-        metrics = FrameMetrics(mean_luma=160.0, bright_ratio=0.0)
-        self.assertTrue(self.thresholds.is_glare(metrics))
+    def test_at_threshold(self):
+        self.assertTrue(self.thresholds.is_glare(FrameMetrics(blob_ratio=0.01)))
 
-    def test_ratio_triggers(self):
-        metrics = FrameMetrics(mean_luma=40.0, bright_ratio=0.20)
-        self.assertTrue(self.thresholds.is_glare(metrics))
-
-    def test_below_both(self):
-        metrics = FrameMetrics(mean_luma=159.9, bright_ratio=0.1999)
-        self.assertFalse(self.thresholds.is_glare(metrics))
+    def test_below_threshold(self):
+        self.assertFalse(self.thresholds.is_glare(FrameMetrics(blob_ratio=0.0099)))
 
 
 class GlareDetectorTests(unittest.TestCase):
     def setUp(self):
-        self.thresholds = GlareThresholds(
-            mean_luma=160.0, pixel_luma=235, bright_ratio=0.20
-        )
+        self.thresholds = GlareThresholds(pixel_luma=235, blob_ratio=0.01)
 
     @staticmethod
     def bright() -> FrameMetrics:
-        return FrameMetrics(mean_luma=200.0, bright_ratio=0.5)
+        return FrameMetrics(blob_ratio=0.5)
 
     @staticmethod
     def normal() -> FrameMetrics:
-        return FrameMetrics(mean_luma=45.0, bright_ratio=0.0)
+        return FrameMetrics(blob_ratio=0.0)
 
     def test_on_hysteresis(self):
         detector = GlareDetector(self.thresholds, on_seconds=2.0, off_seconds=5.0)
@@ -75,6 +91,11 @@ class GlareDetectorTests(unittest.TestCase):
         self.assertEqual(event.metrics, self.bright())
         # No duplicate event while glare persists.
         self.assertIsNone(detector.update(self.bright(), 3.0))
+
+    def test_no_blob_no_trigger(self):
+        detector = GlareDetector(self.thresholds, on_seconds=2.0, off_seconds=5.0)
+        for moment in (0.0, 1.0, 2.0, 3.0, 4.0):
+            self.assertIsNone(detector.update(self.normal(), moment))
 
     def test_transient_ignored(self):
         detector = GlareDetector(self.thresholds, on_seconds=2.0, off_seconds=5.0)

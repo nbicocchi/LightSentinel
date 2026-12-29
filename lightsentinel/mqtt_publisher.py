@@ -66,12 +66,10 @@ def _build_event_payload(
         "state": event.state.value,
         "timestamp": _iso_timestamp(timestamp),
         "metrics": {
-            "mean_luma": round(event.metrics.mean_luma, 2),
-            "bright_ratio": round(event.metrics.bright_ratio, 4),
+            "blob_ratio": round(event.metrics.blob_ratio, 4),
         },
         "thresholds": {
-            "mean_luma": thresholds.mean_luma,
-            "bright_ratio": thresholds.bright_ratio,
+            "blob_ratio": thresholds.blob_ratio,
             "pixel_luma": thresholds.pixel_luma,
         },
     }

@@ -1,4 +1,4 @@
-"""Grayscale frame metrics and glare state machine."""
+"""Saturated blob metrics and glare state machine."""
 
 from __future__ import annotations
 
@@ -25,22 +25,17 @@ class EventKind(StrEnum):
 
 @dataclass(frozen=True)
 class FrameMetrics:
-    mean_luma: float
-    bright_ratio: float
+    blob_ratio: float
 
 
 @dataclass(frozen=True)
 class GlareThresholds:
-    mean_luma: float
     pixel_luma: int
-    bright_ratio: float
+    blob_ratio: float
 
     def is_glare(self, metrics: FrameMetrics) -> bool:
-        """A frame is a glare candidate when either threshold is met."""
-        return (
-            metrics.mean_luma >= self.mean_luma
-            or metrics.bright_ratio >= self.bright_ratio
-        )
+        """A frame is a glare candidate when the largest blob is big enough."""
+        return metrics.blob_ratio >= self.blob_ratio
 
 
 @dataclass(frozen=True)
@@ -50,15 +45,59 @@ class DetectorEvent:
     metrics: FrameMetrics
 
 
-def analyze_frame(data: bytes, pixel_threshold: int) -> FrameMetrics:
-    """Compute mean luma (0-255) and bright pixel ratio for a gray frame."""
-    total = len(data)
-    if total == 0:
-        raise ValueError("empty frame")
+def _largest_blob(
+    data: bytes, width: int, height: int, pixel_threshold: int
+) -> int:
+    """Largest 4-connected component of saturated pixels."""
+    total = width * height
+    mask = bytearray(1 if value >= pixel_threshold else 0 for value in data)
+    visited = bytearray(total)
+    largest = 0
 
-    mean_luma = sum(data) / total
-    bright_pixels = sum(1 for value in data if value >= pixel_threshold)
-    return FrameMetrics(mean_luma=mean_luma, bright_ratio=bright_pixels / total)
+    for start in range(total):
+        if not mask[start] or visited[start]:
+            continue
+
+        visited[start] = 1
+        stack = [start]
+        size = 0
+        while stack:
+            index = stack.pop()
+            size += 1
+            x = index % width
+
+            if x > 0 and mask[index - 1] and not visited[index - 1]:
+                visited[index - 1] = 1
+                stack.append(index - 1)
+            if x + 1 < width and mask[index + 1] and not visited[index + 1]:
+                visited[index + 1] = 1
+                stack.append(index + 1)
+            if index >= width and mask[index - width] and not visited[index - width]:
+                visited[index - width] = 1
+                stack.append(index - width)
+            if (
+                index + width < total
+                and mask[index + width]
+                and not visited[index + width]
+            ):
+                visited[index + width] = 1
+                stack.append(index + width)
+
+        if size > largest:
+            largest = size
+    return largest
+
+
+def analyze_frame(
+    data: bytes, width: int, height: int, pixel_threshold: int
+) -> FrameMetrics:
+    """Ratio of the largest saturated blob to the whole frame."""
+    expected = width * height
+    if width <= 0 or height <= 0 or len(data) != expected:
+        raise ValueError("invalid frame size")
+
+    largest = _largest_blob(data, width, height, pixel_threshold)
+    return FrameMetrics(blob_ratio=largest / expected)
 
 
 class GlareDetector:

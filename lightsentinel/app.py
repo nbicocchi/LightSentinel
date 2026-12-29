@@ -127,12 +127,16 @@ class _CaptureRun:
         if mono - self._first_frame_at < self._camera.warmup_seconds:
             return
 
-        metrics = analyze_frame(data, self._thresholds.pixel_luma)
+        metrics = analyze_frame(
+            data,
+            self._camera.frame_width,
+            self._camera.frame_height,
+            self._thresholds.pixel_luma,
+        )
         log.debug(
-            "[%s] Frame metrics: mean_luma=%.2f bright_ratio=%.4f",
+            "[%s] Frame metrics: blob_ratio=%.4f",
             self._camera.name,
-            metrics.mean_luma,
-            metrics.bright_ratio,
+            metrics.blob_ratio,
         )
 
         event = self._detector.update(metrics, mono)
@@ -140,12 +144,11 @@ class _CaptureRun:
             return
 
         log.info(
-            "[%s] Event %s (state=%s, mean_luma=%.1f, bright_ratio=%.3f)",
+            "[%s] Event %s (state=%s, blob_ratio=%.4f)",
             self._camera.name,
             event.kind.value,
             event.state.value,
-            event.metrics.mean_luma,
-            event.metrics.bright_ratio,
+            event.metrics.blob_ratio,
         )
         self._publisher.publish_event(event, datetime.now(timezone.utc))
 
@@ -202,9 +205,8 @@ def _run_camera(
     cfg: Config, camera: CameraConfig, stop_event: threading.Event
 ) -> None:
     thresholds = GlareThresholds(
-        mean_luma=camera.glare_mean_threshold,
         pixel_luma=camera.glare_pixel_threshold,
-        bright_ratio=camera.glare_bright_ratio_threshold,
+        blob_ratio=camera.glare_blob_ratio_threshold,
     )
     schedule = NightSchedule(
         tz=cfg.tzinfo,

@@ -44,9 +44,8 @@ _CAMERA_FIELDS = frozenset(
         "FRAME_HEIGHT",
         "WARMUP_SECONDS",
         "RTSP_STALL_TIMEOUT_SECONDS",
-        "GLARE_MEAN_THRESHOLD",
         "GLARE_PIXEL_THRESHOLD",
-        "GLARE_BRIGHT_RATIO_THRESHOLD",
+        "GLARE_BLOB_RATIO_THRESHOLD",
         "GLARE_ON_SECONDS",
         "GLARE_OFF_SECONDS",
         "MQTT_TOPIC",
@@ -101,9 +100,8 @@ ENV_LOCATION_LON = f"{PREFIX}LOCATION_LON"
 ENV_NIGHT_START = f"{PREFIX}NIGHT_START"
 ENV_NIGHT_END = f"{PREFIX}NIGHT_END"
 ENV_NIGHT_PADDING = f"{PREFIX}NIGHT_PADDING_MIN"
-ENV_GLARE_MEAN = f"{PREFIX}GLARE_MEAN_THRESHOLD"
 ENV_GLARE_PIXEL = f"{PREFIX}GLARE_PIXEL_THRESHOLD"
-ENV_GLARE_BRIGHT = f"{PREFIX}GLARE_BRIGHT_RATIO_THRESHOLD"
+ENV_GLARE_BLOB = f"{PREFIX}GLARE_BLOB_RATIO_THRESHOLD"
 ENV_GLARE_ON = f"{PREFIX}GLARE_ON_SECONDS"
 ENV_GLARE_OFF = f"{PREFIX}GLARE_OFF_SECONDS"
 ENV_MQTT_HOST = f"{PREFIX}MQTT_HOST"
@@ -131,9 +129,8 @@ DEFAULT_STALL_TIMEOUT_SECONDS = 15.0
 DEFAULT_LOG_LEVEL = LogLevel.INFO
 DEFAULT_CAMERA_NAME = "camera"
 DEFAULT_TIMEZONE = "UTC"
-DEFAULT_GLARE_MEAN_THRESHOLD = 85.0
 DEFAULT_GLARE_PIXEL_THRESHOLD = 235
-DEFAULT_GLARE_BRIGHT_RATIO_THRESHOLD = 0.03
+DEFAULT_GLARE_BLOB_RATIO_THRESHOLD = 0.01
 DEFAULT_GLARE_ON_SECONDS = 2.0
 DEFAULT_GLARE_OFF_SECONDS = 5.0
 DEFAULT_MQTT_HOST = "localhost"
@@ -152,7 +149,6 @@ RANGE_FRAME_WIDTH = (16, 1920)
 RANGE_FRAME_HEIGHT = (16, 1080)
 RANGE_WARMUP_SECONDS = (0.0, 600.0)
 RANGE_STALL_TIMEOUT = (2.0, 3600.0)
-RANGE_GLARE_MEAN = (0.0, 256.0)
 RANGE_GLARE_PIXEL = (0, 255)
 RANGE_GLARE_RATIO = (0.0, 1.0)
 RANGE_GLARE_TIME = (0.0, 3600.0)
@@ -172,9 +168,8 @@ class CameraConfig:
     frame_height: int = DEFAULT_FRAME_HEIGHT
     warmup_seconds: float = DEFAULT_WARMUP_SECONDS
     stall_timeout_seconds: float = DEFAULT_STALL_TIMEOUT_SECONDS
-    glare_mean_threshold: float = DEFAULT_GLARE_MEAN_THRESHOLD
     glare_pixel_threshold: int = DEFAULT_GLARE_PIXEL_THRESHOLD
-    glare_bright_ratio_threshold: float = DEFAULT_GLARE_BRIGHT_RATIO_THRESHOLD
+    glare_blob_ratio_threshold: float = DEFAULT_GLARE_BLOB_RATIO_THRESHOLD
     glare_on_seconds: float = DEFAULT_GLARE_ON_SECONDS
     glare_off_seconds: float = DEFAULT_GLARE_OFF_SECONDS
     mqtt_topic: str = DEFAULT_MQTT_TOPIC
@@ -195,9 +190,8 @@ class CameraConfig:
             "frame_height": self.frame_height,
             "warmup_seconds": self.warmup_seconds,
             "stall_timeout_seconds": self.stall_timeout_seconds,
-            "glare_mean_threshold": self.glare_mean_threshold,
             "glare_pixel_threshold": self.glare_pixel_threshold,
-            "glare_bright_ratio_threshold": self.glare_bright_ratio_threshold,
+            "glare_blob_ratio_threshold": self.glare_blob_ratio_threshold,
             "glare_on_seconds": self.glare_on_seconds,
             "glare_off_seconds": self.glare_off_seconds,
             "mqtt_topic": self.mqtt_topic,
@@ -268,9 +262,8 @@ class _CameraDefaults:
     frame_height: int
     warmup_seconds: float
     stall_timeout_seconds: float
-    glare_mean_threshold: float
     glare_pixel_threshold: int
-    glare_bright_ratio_threshold: float
+    glare_blob_ratio_threshold: float
     glare_on_seconds: float
     glare_off_seconds: float
     mqtt_qos: MqttQos
@@ -558,16 +551,13 @@ def _load_camera_defaults(env: Mapping[str, str]) -> _CameraDefaults:
             env, ENV_WARMUP_SECONDS, DEFAULT_WARMUP_SECONDS, *RANGE_WARMUP_SECONDS
         ),
         stall_timeout_seconds=stall_timeout,
-        glare_mean_threshold=_env_float(
-            env, ENV_GLARE_MEAN, DEFAULT_GLARE_MEAN_THRESHOLD, *RANGE_GLARE_MEAN
-        ),
         glare_pixel_threshold=_env_int(
             env, ENV_GLARE_PIXEL, DEFAULT_GLARE_PIXEL_THRESHOLD, *RANGE_GLARE_PIXEL
         ),
-        glare_bright_ratio_threshold=_env_float(
+        glare_blob_ratio_threshold=_env_float(
             env,
-            ENV_GLARE_BRIGHT,
-            DEFAULT_GLARE_BRIGHT_RATIO_THRESHOLD,
+            ENV_GLARE_BLOB,
+            DEFAULT_GLARE_BLOB_RATIO_THRESHOLD,
             *RANGE_GLARE_RATIO,
         ),
         glare_on_seconds=_env_float(
@@ -603,9 +593,8 @@ def _legacy_camera(
         frame_height=defaults.frame_height,
         warmup_seconds=defaults.warmup_seconds,
         stall_timeout_seconds=defaults.stall_timeout_seconds,
-        glare_mean_threshold=defaults.glare_mean_threshold,
         glare_pixel_threshold=defaults.glare_pixel_threshold,
-        glare_bright_ratio_threshold=defaults.glare_bright_ratio_threshold,
+        glare_blob_ratio_threshold=defaults.glare_blob_ratio_threshold,
         glare_on_seconds=defaults.glare_on_seconds,
         glare_off_seconds=defaults.glare_off_seconds,
         mqtt_topic=topic,
@@ -680,22 +669,16 @@ def _named_camera(
             *RANGE_WARMUP_SECONDS,
         ),
         stall_timeout_seconds=stall_timeout,
-        glare_mean_threshold=_env_float(
-            cam_env,
-            name("GLARE_MEAN_THRESHOLD"),
-            defaults.glare_mean_threshold,
-            *RANGE_GLARE_MEAN,
-        ),
         glare_pixel_threshold=_env_int(
             cam_env,
             name("GLARE_PIXEL_THRESHOLD"),
             defaults.glare_pixel_threshold,
             *RANGE_GLARE_PIXEL,
         ),
-        glare_bright_ratio_threshold=_env_float(
+        glare_blob_ratio_threshold=_env_float(
             cam_env,
-            name("GLARE_BRIGHT_RATIO_THRESHOLD"),
-            defaults.glare_bright_ratio_threshold,
+            name("GLARE_BLOB_RATIO_THRESHOLD"),
+            defaults.glare_blob_ratio_threshold,
             *RANGE_GLARE_RATIO,
         ),
         glare_on_seconds=_env_float(

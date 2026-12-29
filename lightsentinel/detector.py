@@ -1,27 +1,11 @@
-"""Saturated blob metrics and glare state machine."""
+"""Saturated blob metric and jump-based glare detector."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from enum import Enum, StrEnum
+from enum import StrEnum
 
-DEFAULT_MAX_GAP_SECONDS = 3.0
-RGB_CHANNELS = 3
-LUMA_R, LUMA_G, LUMA_B = 299, 587, 114
-LUMA_SCALE = 1000
-CHROMA_DIFF_THRESHOLD = 25
-DEFAULT_MAX_COLOR_RATIO = 0.02
-
-
-class _FrameClass(Enum):
-    NORMAL = 0
-    GLARE = 1
-
-
-class _Mode(Enum):
-    IDLE = 0
-    ACTIVE = 1
-    LATCHED = 2
+DEFAULT_COOLDOWN_SECONDS = 60.0
 
 
 class EventState(StrEnum):
@@ -37,20 +21,20 @@ class EventKind(StrEnum):
 @dataclass(frozen=True)
 class FrameMetrics:
     blob_ratio: float
-    color_ratio: float = 0.0
 
 
 @dataclass(frozen=True)
 class GlareThresholds:
     pixel_luma: int
-    blob_ratio: float
-    max_color_ratio: float = DEFAULT_MAX_COLOR_RATIO
+    min_blob: float
+    rise: float
+    cooldown_seconds: float = DEFAULT_COOLDOWN_SECONDS
 
-    def is_glare(self, metrics: FrameMetrics) -> bool:
-        """Glare candidate: enough saturated blob and no daylight color."""
+    def is_jump(self, metrics: FrameMetrics, baseline: float) -> bool:
+        """Big enough blob and rising fast enough versus baseline."""
         return (
-            metrics.blob_ratio >= self.blob_ratio
-            and metrics.color_ratio < self.max_color_ratio
+            metrics.blob_ratio >= self.min_blob
+            and metrics.blob_ratio - baseline >= self.rise
         )
 
 
@@ -104,138 +88,66 @@ def _largest_blob(mask: bytearray, width: int, height: int) -> int:
 def analyze_frame(
     data: bytes, width: int, height: int, pixel_threshold: int
 ) -> FrameMetrics:
-    """Saturated blob ratio and color ratio for an RGB frame.
-
-    color_ratio is the fraction of chromatic pixels (max-min RGB >= 25).
-    """
+    """Ratio of the largest saturated blob to the whole frame."""
     total = width * height
-    expected = total * RGB_CHANNELS
-    if width <= 0 or height <= 0 or len(data) != expected:
+    if width <= 0 or height <= 0 or len(data) != total:
         raise ValueError("invalid frame size")
 
-    mask = bytearray(total)
-    colored = 0
-    for index in range(total):
-        offset = index * RGB_CHANNELS
-        r, g, b = data[offset], data[offset + 1], data[offset + 2]
-        luma = (r * LUMA_R + g * LUMA_G + b * LUMA_B) // LUMA_SCALE
-        if luma >= pixel_threshold:
-            mask[index] = 1
-        if max(r, g, b) - min(r, g, b) >= CHROMA_DIFF_THRESHOLD:
-            colored += 1
-
+    mask = bytearray(1 if value >= pixel_threshold else 0 for value in data)
     largest = _largest_blob(mask, width, height)
-    return FrameMetrics(
-        blob_ratio=largest / total, color_ratio=colored / total
-    )
+    return FrameMetrics(blob_ratio=largest / total)
 
 
 class GlareDetector:
-    """Glare state machine with a timed ON pulse.
+    """Jump detector: one-frame ON pulse, then OFF and cooldown silence.
 
-    IDLE --(glare for on_seconds)--> ACTIVE  (glare_detected / ON)
-    ACTIVE --(off_seconds elapsed)--> IDLE | LATCHED (glare_cleared / OFF)
-    LATCHED --(normal frame)--> IDLE
-
-    LATCHED prevents re-triggering while the same blob persists.
-    Gaps longer than max_gap_seconds end an ACTIVE pulse.
+    A rising blob above thresholds emits ON. The next frame always emits OFF.
+    No new ON until cooldown_seconds have elapsed since the ON frame.
     """
 
-    def __init__(
-        self,
-        thresholds: GlareThresholds,
-        on_seconds: float,
-        off_seconds: float,
-        max_gap_seconds: float = DEFAULT_MAX_GAP_SECONDS,
-    ) -> None:
-        if on_seconds < 0 or off_seconds < 0:
-            raise ValueError("on_seconds and off_seconds must be >= 0")
-        if max_gap_seconds <= 0:
-            raise ValueError("max_gap_seconds must be > 0")
-
+    def __init__(self, thresholds: GlareThresholds) -> None:
         self._thresholds = thresholds
-        self._on_seconds = on_seconds
-        self._off_seconds = off_seconds
-        self._max_gap_seconds = max_gap_seconds
-        self._mode = _Mode.IDLE
-        self._candidate_since: float | None = None
-        self._active_since: float | None = None
+        self._prev_blob: float | None = None
+        self._output_on = False
+        self._cooldown_until: float | None = None
         self._last_update: float | None = None
         self._last_metrics: FrameMetrics | None = None
 
     def reset(self) -> DetectorEvent | None:
-        """Clear state; return an OFF event if a pulse was active."""
+        """Clear history; return OFF if the current output is ON."""
         event = None
-        if self._mode is _Mode.ACTIVE and self._last_metrics is not None:
+        if self._output_on and self._last_metrics is not None:
             event = DetectorEvent(
                 EventKind.GLARE_CLEARED, EventState.OFF, self._last_metrics
             )
-        self._mode = _Mode.IDLE
-        self._candidate_since = None
-        self._active_since = None
+        self._prev_blob = None
+        self._output_on = False
+        self._cooldown_until = None
         self._last_update = None
         self._last_metrics = None
         return event
 
-    def update(self, metrics: FrameMetrics, now: float) -> DetectorEvent | None:
-        """Process one frame at monotonic time now (seconds)."""
-        frame_class = (
-            _FrameClass.GLARE
-            if self._thresholds.is_glare(metrics)
-            else _FrameClass.NORMAL
-        )
-        if self._last_update is not None:
-            elapsed = now - self._last_update
-            if elapsed < 0:
-                raise ValueError("now must be monotonic")
-            if elapsed > self._max_gap_seconds:
-                self._candidate_since = None
-                self._last_update = now
-                self._last_metrics = metrics
-                if self._mode is _Mode.ACTIVE:
-                    return self._emit_off(metrics, frame_class)
+    def update(
+        self, metrics: FrameMetrics, now: float
+    ) -> DetectorEvent | None:
+        if self._last_update is not None and now < self._last_update:
+            raise ValueError("now must be monotonic")
         self._last_update = now
+
+        baseline = 0.0 if self._prev_blob is None else self._prev_blob
+        jump = self._thresholds.is_jump(metrics, baseline)
+        self._prev_blob = metrics.blob_ratio
         self._last_metrics = metrics
 
-        if self._mode is _Mode.ACTIVE:
-            if (
-                self._active_since is not None
-                and now - self._active_since >= self._off_seconds
-            ):
-                return self._emit_off(metrics, frame_class)
-            return None
+        if self._output_on:
+            self._output_on = False
+            return DetectorEvent(EventKind.GLARE_CLEARED, EventState.OFF, metrics)
 
-        if self._mode is _Mode.LATCHED:
-            if frame_class is _FrameClass.NORMAL:
-                self._mode = _Mode.IDLE
-                self._candidate_since = None
-            return None
-
-        return self._update_idle(frame_class, metrics, now)
-
-    def _update_idle(
-        self, frame_class: _FrameClass, metrics: FrameMetrics, now: float
-    ) -> DetectorEvent | None:
-        if frame_class is not _FrameClass.GLARE:
-            self._candidate_since = None
-            return None
-
-        if self._candidate_since is None:
-            self._candidate_since = now
-        if now - self._candidate_since < self._on_seconds:
-            return None
-
-        self._mode = _Mode.ACTIVE
-        self._active_since = now
-        self._candidate_since = None
-        return DetectorEvent(EventKind.GLARE_DETECTED, EventState.ON, metrics)
-
-    def _emit_off(
-        self, metrics: FrameMetrics, frame_class: _FrameClass
-    ) -> DetectorEvent:
-        self._mode = (
-            _Mode.LATCHED if frame_class is _FrameClass.GLARE else _Mode.IDLE
+        in_cooldown = (
+            self._cooldown_until is not None and now < self._cooldown_until
         )
-        self._candidate_since = None
-        self._active_since = None
-        return DetectorEvent(EventKind.GLARE_CLEARED, EventState.OFF, metrics)
+        if jump and not in_cooldown:
+            self._output_on = True
+            self._cooldown_until = now + self._thresholds.cooldown_seconds
+            return DetectorEvent(EventKind.GLARE_DETECTED, EventState.ON, metrics)
+        return None

@@ -67,12 +67,12 @@ def _build_event_payload(
         "timestamp": _iso_timestamp(timestamp),
         "metrics": {
             "blob_ratio": round(event.metrics.blob_ratio, 4),
-            "color_ratio": round(event.metrics.color_ratio, 4),
         },
         "thresholds": {
-            "blob_ratio": thresholds.blob_ratio,
-            "max_color_ratio": thresholds.max_color_ratio,
+            "cooldown_seconds": thresholds.cooldown_seconds,
+            "min_blob": thresholds.min_blob,
             "pixel_luma": thresholds.pixel_luma,
+            "rise": thresholds.rise,
         },
     }
     return json.dumps(payload, separators=(",", ":"), ensure_ascii=False)

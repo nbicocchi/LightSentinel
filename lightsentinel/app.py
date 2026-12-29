@@ -20,12 +20,7 @@ from datetime import datetime, timezone
 
 from . import __version__
 from .config import CameraConfig, Config, ConfigError, LogLevel, load_config
-from .detector import (
-    DEFAULT_MAX_GAP_SECONDS,
-    GlareDetector,
-    GlareThresholds,
-    analyze_frame,
-)
+from .detector import GlareDetector, GlareThresholds, analyze_frame
 from .health import touch_heartbeat
 from .mqtt_publisher import MqttPublisher
 from .night import NightSchedule
@@ -143,10 +138,9 @@ class _CaptureRun:
             self._thresholds.pixel_luma,
         )
         log.debug(
-            "[%s] Frame metrics: blob_ratio=%.4f color_ratio=%.4f",
+            "[%s] Frame metrics: blob_ratio=%.4f",
             self._camera.name,
             metrics.blob_ratio,
-            metrics.color_ratio,
         )
 
         event = self._detector.update(metrics, mono)
@@ -155,12 +149,11 @@ class _CaptureRun:
 
     def _publish_event(self, event) -> None:
         log.info(
-            "[%s] Event %s (state=%s, blob_ratio=%.4f, color_ratio=%.4f)",
+            "[%s] Event %s (state=%s, blob_ratio=%.4f)",
             self._camera.name,
             event.kind.value,
             event.state.value,
             event.metrics.blob_ratio,
-            event.metrics.color_ratio,
         )
         self._publisher.publish_event(event, datetime.now(timezone.utc))
 
@@ -220,8 +213,9 @@ def _run_camera(
 ) -> None:
     thresholds = GlareThresholds(
         pixel_luma=camera.glare_pixel_threshold,
-        blob_ratio=camera.glare_blob_ratio_threshold,
-        max_color_ratio=camera.glare_max_color_ratio,
+        min_blob=camera.glare_min_blob,
+        rise=camera.glare_rise_threshold,
+        cooldown_seconds=camera.glare_cooldown_seconds,
     )
     schedule = None
     if cfg.night_enabled:
@@ -233,14 +227,7 @@ def _run_camera(
             fixed_end=cfg.night_end,
             padding_minutes=cfg.night_padding_minutes,
         )
-    detector = GlareDetector(
-        thresholds,
-        on_seconds=camera.glare_on_seconds,
-        off_seconds=camera.glare_off_seconds,
-        max_gap_seconds=max(
-            DEFAULT_MAX_GAP_SECONDS, DEFAULT_MAX_GAP_SECONDS / camera.sample_fps
-        ),
-    )
+    detector = GlareDetector(thresholds)
     publisher = MqttPublisher(cfg, camera, thresholds)
     publisher.start()
     last_active: bool | None = None

@@ -50,10 +50,9 @@ class ConfigDefaultsTests(unittest.TestCase):
 
     def test_detection_defaults(self):
         self.assertEqual(self.camera.glare_pixel_threshold, 235)
-        self.assertEqual(self.camera.glare_blob_ratio_threshold, 0.01)
-        self.assertEqual(self.camera.glare_max_color_ratio, 0.02)
-        self.assertEqual(self.camera.glare_on_seconds, 2.0)
-        self.assertEqual(self.camera.glare_off_seconds, 1.0)
+        self.assertEqual(self.camera.glare_min_blob, 0.005)
+        self.assertEqual(self.camera.glare_rise_threshold, 0.005)
+        self.assertEqual(self.camera.glare_cooldown_seconds, 60.0)
 
     def test_mqtt_defaults(self):
         self.assertEqual(self.cfg.mqtt_host, "localhost")
@@ -94,10 +93,9 @@ class ConfigOverrideTests(unittest.TestCase):
                     LS_NIGHT_END="5:30",
                     LS_NIGHT_PADDING_MIN="45",
                     LS_GLARE_PIXEL_THRESHOLD="250",
-                    LS_GLARE_BLOB_RATIO_THRESHOLD="0.35",
-                    LS_GLARE_MAX_COLOR_RATIO="0.25",
-                    LS_GLARE_ON_SECONDS="1.5",
-                    LS_GLARE_OFF_SECONDS="10",
+                    LS_GLARE_MIN_BLOB="0.02",
+                    LS_GLARE_RISE_THRESHOLD="0.03",
+                    LS_GLARE_COOLDOWN_SECONDS="30",
                     LS_MQTT_HOST="broker.local",
                     LS_MQTT_PORT="8883",
                     LS_MQTT_USERNAME="user",
@@ -131,10 +129,9 @@ class ConfigOverrideTests(unittest.TestCase):
         self.assertEqual(cfg.night_end, "05:30")
         self.assertEqual(cfg.night_padding_minutes, 45)
         self.assertEqual(camera.glare_pixel_threshold, 250)
-        self.assertEqual(camera.glare_blob_ratio_threshold, 0.35)
-        self.assertEqual(camera.glare_max_color_ratio, 0.25)
-        self.assertEqual(camera.glare_on_seconds, 1.5)
-        self.assertEqual(camera.glare_off_seconds, 10.0)
+        self.assertEqual(camera.glare_min_blob, 0.02)
+        self.assertEqual(camera.glare_rise_threshold, 0.03)
+        self.assertEqual(camera.glare_cooldown_seconds, 30.0)
         self.assertEqual(cfg.mqtt_host, "broker.local")
         self.assertEqual(cfg.mqtt_port, 8883)
         self.assertEqual(cfg.mqtt_username, "user")
@@ -191,14 +188,14 @@ class ConfigOverrideTests(unittest.TestCase):
             make_env(
                 LS_MQTT_USERNAME="user",
                 LS_MQTT_PASSWORD="secretpassword",
-                LS_GLARE_BLOB_RATIO_THRESHOLD="0.02",
+                LS_GLARE_RISE_THRESHOLD="0.02",
             )
         )
         summary = cfg.redacted_summary()
         camera = summary["cameras"][0]
         self.assertEqual(summary["mqtt_password"], "***")
         self.assertEqual(camera["rtsp_url"], "rtsp://***@camera.local:554/substream")
-        self.assertEqual(camera["glare_blob_ratio_threshold"], 0.02)
+        self.assertEqual(camera["glare_rise_threshold"], 0.02)
         dumped = json.dumps(summary)
         self.assertNotIn("supersecret", dumped)
         self.assertNotIn("secretpassword", dumped)
@@ -210,10 +207,10 @@ class MultiCameraTests(unittest.TestCase):
             make_env(
                 LS_CAMERA_FRONT_RTSP_URL="rtsp://front.local/stream",
                 LS_CAMERA_FRONT_NAME="Front door",
-                LS_CAMERA_FRONT_GLARE_BLOB_RATIO_THRESHOLD="0.02",
+                LS_CAMERA_FRONT_GLARE_MIN_BLOB="0.02",
                 LS_CAMERA_FRONT_MQTT_TOPIC="custom/front",
                 LS_CAMERA_BACK_RTSP_URL="rtsp://back.local/stream",
-                LS_GLARE_ON_SECONDS="3",
+                LS_GLARE_RISE_THRESHOLD="0.006",
                 LS_MQTT_QOS="2",
             )
         )
@@ -223,21 +220,21 @@ class MultiCameraTests(unittest.TestCase):
         # Legacy camera keeps single-camera defaults.
         legacy = cameras["camera"]
         self.assertEqual(legacy.mqtt_topic, "lightsentinel/glare")
-        self.assertEqual(legacy.glare_blob_ratio_threshold, 0.01)
+        self.assertEqual(legacy.glare_min_blob, 0.005)
 
         # Per-camera overrides win; global defaults apply elsewhere.
         front = cameras["FRONT"]
         self.assertEqual(front.name, "Front door")
         self.assertEqual(front.mqtt_topic, "custom/front")
-        self.assertEqual(front.glare_blob_ratio_threshold, 0.02)
-        self.assertEqual(front.glare_on_seconds, 3.0)
+        self.assertEqual(front.glare_min_blob, 0.02)
+        self.assertEqual(front.glare_rise_threshold, 0.006)
         self.assertEqual(front.mqtt_qos, MqttQos.EXACTLY_ONCE)
 
         back = cameras["BACK"]
         self.assertEqual(back.name, "BACK")
         self.assertEqual(back.mqtt_topic, "lightsentinel/back/glare")
-        self.assertEqual(back.glare_blob_ratio_threshold, 0.01)
-        self.assertEqual(back.glare_on_seconds, 3.0)
+        self.assertEqual(back.glare_min_blob, 0.005)
+        self.assertEqual(back.glare_rise_threshold, 0.006)
 
         client_ids = {camera.mqtt_client_id for camera in cfg.cameras}
         self.assertEqual(len(client_ids), 3)
@@ -388,12 +385,13 @@ class ConfigValidationTests(unittest.TestCase):
         self.assert_invalid(make_env(LS_NIGHT_ENABLED="maybe"), "LS_NIGHT_ENABLED")
         self.assert_invalid(make_env(LS_NIGHT_PADDING_MIN="-5"), "LS_NIGHT_PADDING_MIN")
         self.assert_invalid(
-            make_env(LS_GLARE_BLOB_RATIO_THRESHOLD="1.5"),
-            "LS_GLARE_BLOB_RATIO_THRESHOLD",
+            make_env(LS_GLARE_MIN_BLOB="1.5"), "LS_GLARE_MIN_BLOB"
         )
         self.assert_invalid(
-            make_env(LS_GLARE_MAX_COLOR_RATIO="1.5"),
-            "LS_GLARE_MAX_COLOR_RATIO",
+            make_env(LS_GLARE_RISE_THRESHOLD="-0.1"), "LS_GLARE_RISE_THRESHOLD"
+        )
+        self.assert_invalid(
+            make_env(LS_GLARE_COOLDOWN_SECONDS="-1"), "LS_GLARE_COOLDOWN_SECONDS"
         )
         self.assert_invalid(
             make_env(LS_GLARE_PIXEL_THRESHOLD="256"), "LS_GLARE_PIXEL_THRESHOLD"

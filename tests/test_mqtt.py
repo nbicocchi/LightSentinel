@@ -21,7 +21,9 @@ from lightsentinel.mqtt_publisher import (
 
 class PayloadTests(unittest.TestCase):
     def setUp(self):
-        self.thresholds = GlareThresholds(pixel_luma=235, blob_ratio=0.01)
+        self.thresholds = GlareThresholds(
+            pixel_luma=235, min_blob=0.005, rise=0.005
+        )
         self.event_on = DetectorEvent(
             kind=EventKind.GLARE_DETECTED,
             state=EventState.ON,
@@ -43,9 +45,9 @@ class PayloadTests(unittest.TestCase):
         self.assertEqual(data["state"], "ON")
         self.assertEqual(data["timestamp"], "2026-01-15T01:02:03.456Z")
         self.assertEqual(data["metrics"]["blob_ratio"], 0.4568)
-        self.assertEqual(data["metrics"]["color_ratio"], 0.0)
-        self.assertEqual(data["thresholds"]["blob_ratio"], 0.01)
-        self.assertEqual(data["thresholds"]["max_color_ratio"], 0.02)
+        self.assertEqual(data["thresholds"]["cooldown_seconds"], 60.0)
+        self.assertEqual(data["thresholds"]["min_blob"], 0.005)
+        self.assertEqual(data["thresholds"]["rise"], 0.005)
         self.assertEqual(data["thresholds"]["pixel_luma"], 235)
 
     def test_text_payload(self):

@@ -21,7 +21,7 @@ class BuildCommandTests(unittest.TestCase):
         self.assertIn("15000000", command)
         self.assertEqual(
             command[command.index("-vf") + 1],
-            "fps=0.5,scale=160:90:flags=bilinear,format=rgb24",
+            "fps=0.5,scale=160:90:flags=bilinear,format=gray",
         )
         self.assertEqual(command[-1], "pipe:1")
 

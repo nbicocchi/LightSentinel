@@ -18,7 +18,8 @@ log = logging.getLogger(__name__)
 FFMPEG_BIN = "ffmpeg"
 FFMPEG_LOGLEVEL = "error"
 RAW_FORMAT = "rawvideo"
-PIXEL_FORMAT = "gray"
+PIXEL_FORMAT = "rgb24"
+RGB_CHANNELS = 3
 STDOUT_PIPE = "pipe:1"
 MICROS_PER_SECOND = 1_000_000
 QUEUE_MAXSIZE = 2
@@ -42,7 +43,7 @@ class StreamSettings:
 
 @dataclass(frozen=True)
 class Frame:
-    data: bytes  # width * height grayscale bytes
+    data: bytes  # width * height * 3 RGB bytes
 
 
 def _build_command(settings: StreamSettings) -> list[str]:
@@ -83,7 +84,7 @@ class FrameSource:
 
     def __init__(self, settings: StreamSettings) -> None:
         self._settings = settings
-        self._frame_size = settings.width * settings.height
+        self._frame_size = settings.width * settings.height * RGB_CHANNELS
         self._proc: subprocess.Popen[bytes] | None = None
         self._queue: queue.Queue[Frame] | None = None
         self._reader: threading.Thread | None = None

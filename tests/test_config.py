@@ -46,12 +46,14 @@ class ConfigDefaultsTests(unittest.TestCase):
         self.assertEqual(self.cfg.night_start, "20:00")
         self.assertEqual(self.cfg.night_end, "06:00")
         self.assertEqual(self.cfg.night_padding_minutes, 0)
+        self.assertTrue(self.cfg.night_enabled)
 
     def test_detection_defaults(self):
         self.assertEqual(self.camera.glare_pixel_threshold, 235)
         self.assertEqual(self.camera.glare_blob_ratio_threshold, 0.01)
+        self.assertEqual(self.camera.glare_max_color_ratio, 0.02)
         self.assertEqual(self.camera.glare_on_seconds, 2.0)
-        self.assertEqual(self.camera.glare_off_seconds, 5.0)
+        self.assertEqual(self.camera.glare_off_seconds, 1.0)
 
     def test_mqtt_defaults(self):
         self.assertEqual(self.cfg.mqtt_host, "localhost")
@@ -93,6 +95,7 @@ class ConfigOverrideTests(unittest.TestCase):
                     LS_NIGHT_PADDING_MIN="45",
                     LS_GLARE_PIXEL_THRESHOLD="250",
                     LS_GLARE_BLOB_RATIO_THRESHOLD="0.35",
+                    LS_GLARE_MAX_COLOR_RATIO="0.25",
                     LS_GLARE_ON_SECONDS="1.5",
                     LS_GLARE_OFF_SECONDS="10",
                     LS_MQTT_HOST="broker.local",
@@ -129,6 +132,7 @@ class ConfigOverrideTests(unittest.TestCase):
         self.assertEqual(cfg.night_padding_minutes, 45)
         self.assertEqual(camera.glare_pixel_threshold, 250)
         self.assertEqual(camera.glare_blob_ratio_threshold, 0.35)
+        self.assertEqual(camera.glare_max_color_ratio, 0.25)
         self.assertEqual(camera.glare_on_seconds, 1.5)
         self.assertEqual(camera.glare_off_seconds, 10.0)
         self.assertEqual(cfg.mqtt_host, "broker.local")
@@ -145,6 +149,12 @@ class ConfigOverrideTests(unittest.TestCase):
         self.assertEqual(camera.mqtt_payload_format, PayloadFormat.TEXT)
         self.assertTrue(cfg.ha_discovery_enabled)
         self.assertEqual(cfg.ha_discovery_prefix, "homeassistant")
+
+    def test_night_disabled(self):
+        cfg = load_config(make_env(LS_NIGHT_ENABLED="false"))
+        self.assertFalse(cfg.night_enabled)
+        cfg = load_config(make_env(LS_NIGHT_ENABLED="true"))
+        self.assertTrue(cfg.night_enabled)
 
     def test_tz_env_fallback(self):
         cfg = load_config(make_env(TZ="Europe/Rome"))
@@ -375,10 +385,15 @@ class ConfigValidationTests(unittest.TestCase):
         self.assert_invalid(make_env(LS_SAMPLE_FPS="nan"), "LS_SAMPLE_FPS")
         self.assert_invalid(make_env(LS_SAMPLE_FPS="0"), "LS_SAMPLE_FPS")
         self.assert_invalid(make_env(LS_MQTT_TLS="maybe"), "LS_MQTT_TLS")
+        self.assert_invalid(make_env(LS_NIGHT_ENABLED="maybe"), "LS_NIGHT_ENABLED")
         self.assert_invalid(make_env(LS_NIGHT_PADDING_MIN="-5"), "LS_NIGHT_PADDING_MIN")
         self.assert_invalid(
             make_env(LS_GLARE_BLOB_RATIO_THRESHOLD="1.5"),
             "LS_GLARE_BLOB_RATIO_THRESHOLD",
+        )
+        self.assert_invalid(
+            make_env(LS_GLARE_MAX_COLOR_RATIO="1.5"),
+            "LS_GLARE_MAX_COLOR_RATIO",
         )
         self.assert_invalid(
             make_env(LS_GLARE_PIXEL_THRESHOLD="256"), "LS_GLARE_PIXEL_THRESHOLD"

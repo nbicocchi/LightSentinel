@@ -59,7 +59,7 @@ class _CaptureRun:
         detector: GlareDetector,
         thresholds: GlareThresholds,
         publisher: MqttPublisher,
-        schedule: NightSchedule,
+        schedule: NightSchedule | None,
     ) -> None:
         self._cfg = cfg
         self._camera = camera
@@ -83,19 +83,28 @@ class _CaptureRun:
 
     def run(self) -> bool:
         self._source.start()
-        self._detector.reset()
+        pending = self._detector.reset()
+        if pending is not None:
+            self._publish_event(pending)
         try:
             return self._loop()
         finally:
             self._source.stop()
+            cleared = self._detector.reset()
+            if cleared is not None:
+                self._publish_event(cleared)
 
     def _loop(self) -> bool:
         self._first_frame_at = None
         self._last_activity = time.monotonic()
 
         while not self._stop_event.is_set():
-            if not self._schedule.is_active(datetime.now(self._cfg.tzinfo)):
-                log.info("[%s] Night window ended: closing RTSP stream", self._camera.name)
+            if self._schedule is not None and not self._schedule.is_active(
+                datetime.now(self._cfg.tzinfo)
+            ):
+                log.info(
+                    "[%s] Night window ended: closing RTSP stream", self._camera.name
+                )
                 return False
 
             touch_heartbeat()
@@ -134,21 +143,24 @@ class _CaptureRun:
             self._thresholds.pixel_luma,
         )
         log.debug(
-            "[%s] Frame metrics: blob_ratio=%.4f",
+            "[%s] Frame metrics: blob_ratio=%.4f color_ratio=%.4f",
             self._camera.name,
             metrics.blob_ratio,
+            metrics.color_ratio,
         )
 
         event = self._detector.update(metrics, mono)
-        if event is None:
-            return
+        if event is not None:
+            self._publish_event(event)
 
+    def _publish_event(self, event) -> None:
         log.info(
-            "[%s] Event %s (state=%s, blob_ratio=%.4f)",
+            "[%s] Event %s (state=%s, blob_ratio=%.4f, color_ratio=%.4f)",
             self._camera.name,
             event.kind.value,
             event.state.value,
             event.metrics.blob_ratio,
+            event.metrics.color_ratio,
         )
         self._publisher.publish_event(event, datetime.now(timezone.utc))
 
@@ -167,11 +179,13 @@ class _CaptureRun:
 
 
 def _wait_restart(
-    stop_event: threading.Event, schedule: NightSchedule, tz
+    stop_event: threading.Event, schedule: NightSchedule | None, tz
 ) -> bool:
     touch_heartbeat()
     stop_event.wait(RESTART_DELAY_SECONDS)
-    return not stop_event.is_set() and schedule.is_active(datetime.now(tz))
+    if stop_event.is_set():
+        return False
+    return schedule is None or schedule.is_active(datetime.now(tz))
 
 
 def _run_stream_session(
@@ -181,13 +195,13 @@ def _run_stream_session(
     detector: GlareDetector,
     thresholds: GlareThresholds,
     publisher: MqttPublisher,
-    schedule: NightSchedule,
+    schedule: NightSchedule | None,
 ) -> None:
     """Keep RTSP capture alive until night ends or stop is requested."""
     attempt = 0
 
     while not stop_event.is_set():
-        if not schedule.is_active(datetime.now(cfg.tzinfo)):
+        if schedule is not None and not schedule.is_active(datetime.now(cfg.tzinfo)):
             return
 
         attempt += 1
@@ -207,15 +221,18 @@ def _run_camera(
     thresholds = GlareThresholds(
         pixel_luma=camera.glare_pixel_threshold,
         blob_ratio=camera.glare_blob_ratio_threshold,
+        max_color_ratio=camera.glare_max_color_ratio,
     )
-    schedule = NightSchedule(
-        tz=cfg.tzinfo,
-        lat=cfg.location_lat,
-        lon=cfg.location_lon,
-        fixed_start=cfg.night_start,
-        fixed_end=cfg.night_end,
-        padding_minutes=cfg.night_padding_minutes,
-    )
+    schedule = None
+    if cfg.night_enabled:
+        schedule = NightSchedule(
+            tz=cfg.tzinfo,
+            lat=cfg.location_lat,
+            lon=cfg.location_lon,
+            fixed_start=cfg.night_start,
+            fixed_end=cfg.night_end,
+            padding_minutes=cfg.night_padding_minutes,
+        )
     detector = GlareDetector(
         thresholds,
         on_seconds=camera.glare_on_seconds,
@@ -231,24 +248,32 @@ def _run_camera(
     try:
         while not stop_event.is_set():
             touch_heartbeat()
-            now = datetime.now(cfg.tzinfo)
-            active = schedule.is_active(now)
-            if active != last_active:
-                last_active = active
-                if active:
+            if schedule is None:
+                if last_active is None:
                     log.info(
-                        "[%s] Night window active: starting analysis", camera.name
-                    )
-                else:
-                    nxt = schedule.next_transition(now)
-                    log.info(
-                        "[%s] Outside night window: paused until %s",
+                        "[%s] Night window disabled: analyzing continuously",
                         camera.name,
-                        nxt.isoformat(timespec="minutes"),
                     )
+                active = True
+            else:
+                now = datetime.now(cfg.tzinfo)
+                active = schedule.is_active(now)
+                if active != last_active:
+                    if active:
+                        log.info(
+                            "[%s] Night window active: starting analysis",
+                            camera.name,
+                        )
+                    else:
+                        nxt = schedule.next_transition(now)
+                        log.info(
+                            "[%s] Outside night window: paused until %s",
+                            camera.name,
+                            nxt.isoformat(timespec="minutes"),
+                        )
+            last_active = active
 
             if active:
-                detector.reset()
                 _run_stream_session(
                     cfg, camera, stop_event, detector, thresholds, publisher, schedule
                 )

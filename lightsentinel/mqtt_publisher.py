@@ -67,9 +67,11 @@ def _build_event_payload(
         "timestamp": _iso_timestamp(timestamp),
         "metrics": {
             "blob_ratio": round(event.metrics.blob_ratio, 4),
+            "color_ratio": round(event.metrics.color_ratio, 4),
         },
         "thresholds": {
             "blob_ratio": thresholds.blob_ratio,
+            "max_color_ratio": thresholds.max_color_ratio,
             "pixel_luma": thresholds.pixel_luma,
         },
     }

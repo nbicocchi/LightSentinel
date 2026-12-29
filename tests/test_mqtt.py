@@ -43,7 +43,9 @@ class PayloadTests(unittest.TestCase):
         self.assertEqual(data["state"], "ON")
         self.assertEqual(data["timestamp"], "2026-01-15T01:02:03.456Z")
         self.assertEqual(data["metrics"]["blob_ratio"], 0.4568)
+        self.assertEqual(data["metrics"]["color_ratio"], 0.0)
         self.assertEqual(data["thresholds"]["blob_ratio"], 0.01)
+        self.assertEqual(data["thresholds"]["max_color_ratio"], 0.02)
         self.assertEqual(data["thresholds"]["pixel_luma"], 235)
 
     def test_text_payload(self):

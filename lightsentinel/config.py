@@ -14,7 +14,7 @@ import re
 import socket
 import urllib.parse
 from dataclasses import dataclass
-from enum import IntEnum, StrEnum
+from enum import Enum, IntEnum, StrEnum
 from pathlib import Path
 from typing import Any, Mapping
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -46,6 +46,7 @@ _CAMERA_FIELDS = frozenset(
         "RTSP_STALL_TIMEOUT_SECONDS",
         "GLARE_PIXEL_THRESHOLD",
         "GLARE_BLOB_RATIO_THRESHOLD",
+        "GLARE_MAX_COLOR_RATIO",
         "GLARE_ON_SECONDS",
         "GLARE_OFF_SECONDS",
         "MQTT_TOPIC",
@@ -84,6 +85,11 @@ class LogLevel(StrEnum):
     CRITICAL = "CRITICAL"
 
 
+class _FlagDefault(Enum):
+    OFF = False
+    ON = True
+
+
 # Environment variable names (part of the configuration contract).
 ENV_RTSP_URL = f"{PREFIX}RTSP_URL"
 ENV_RTSP_TRANSPORT = f"{PREFIX}RTSP_TRANSPORT"
@@ -100,8 +106,10 @@ ENV_LOCATION_LON = f"{PREFIX}LOCATION_LON"
 ENV_NIGHT_START = f"{PREFIX}NIGHT_START"
 ENV_NIGHT_END = f"{PREFIX}NIGHT_END"
 ENV_NIGHT_PADDING = f"{PREFIX}NIGHT_PADDING_MIN"
+ENV_NIGHT_ENABLED = f"{PREFIX}NIGHT_ENABLED"
 ENV_GLARE_PIXEL = f"{PREFIX}GLARE_PIXEL_THRESHOLD"
 ENV_GLARE_BLOB = f"{PREFIX}GLARE_BLOB_RATIO_THRESHOLD"
+ENV_GLARE_MAX_COLOR = f"{PREFIX}GLARE_MAX_COLOR_RATIO"
 ENV_GLARE_ON = f"{PREFIX}GLARE_ON_SECONDS"
 ENV_GLARE_OFF = f"{PREFIX}GLARE_OFF_SECONDS"
 ENV_MQTT_HOST = f"{PREFIX}MQTT_HOST"
@@ -131,8 +139,9 @@ DEFAULT_CAMERA_NAME = "camera"
 DEFAULT_TIMEZONE = "UTC"
 DEFAULT_GLARE_PIXEL_THRESHOLD = 235
 DEFAULT_GLARE_BLOB_RATIO_THRESHOLD = 0.01
+DEFAULT_GLARE_MAX_COLOR_RATIO = 0.02
 DEFAULT_GLARE_ON_SECONDS = 2.0
-DEFAULT_GLARE_OFF_SECONDS = 5.0
+DEFAULT_GLARE_OFF_SECONDS = 1.0
 DEFAULT_MQTT_HOST = "localhost"
 DEFAULT_MQTT_PORT = 1883
 DEFAULT_MQTT_CLIENT_ID = "lightsentinel"
@@ -170,6 +179,7 @@ class CameraConfig:
     stall_timeout_seconds: float = DEFAULT_STALL_TIMEOUT_SECONDS
     glare_pixel_threshold: int = DEFAULT_GLARE_PIXEL_THRESHOLD
     glare_blob_ratio_threshold: float = DEFAULT_GLARE_BLOB_RATIO_THRESHOLD
+    glare_max_color_ratio: float = DEFAULT_GLARE_MAX_COLOR_RATIO
     glare_on_seconds: float = DEFAULT_GLARE_ON_SECONDS
     glare_off_seconds: float = DEFAULT_GLARE_OFF_SECONDS
     mqtt_topic: str = DEFAULT_MQTT_TOPIC
@@ -192,6 +202,7 @@ class CameraConfig:
             "stall_timeout_seconds": self.stall_timeout_seconds,
             "glare_pixel_threshold": self.glare_pixel_threshold,
             "glare_blob_ratio_threshold": self.glare_blob_ratio_threshold,
+            "glare_max_color_ratio": self.glare_max_color_ratio,
             "glare_on_seconds": self.glare_on_seconds,
             "glare_off_seconds": self.glare_off_seconds,
             "mqtt_topic": self.mqtt_topic,
@@ -213,6 +224,7 @@ class Config:
     night_start: str = DEFAULT_NIGHT_START
     night_end: str = DEFAULT_NIGHT_END
     night_padding_minutes: int = DEFAULT_NIGHT_PADDING_MINUTES
+    night_enabled: bool = True
     mqtt_host: str = DEFAULT_MQTT_HOST
     mqtt_port: int = DEFAULT_MQTT_PORT
     mqtt_username: str | None = None
@@ -242,6 +254,7 @@ class Config:
             "night_start": self.night_start,
             "night_end": self.night_end,
             "night_padding_minutes": self.night_padding_minutes,
+            "night_enabled": self.night_enabled,
             "mqtt_host": self.mqtt_host,
             "mqtt_port": self.mqtt_port,
             "mqtt_username": self.mqtt_username,
@@ -264,6 +277,7 @@ class _CameraDefaults:
     stall_timeout_seconds: float
     glare_pixel_threshold: int
     glare_blob_ratio_threshold: float
+    glare_max_color_ratio: float
     glare_on_seconds: float
     glare_off_seconds: float
     mqtt_qos: MqttQos
@@ -280,6 +294,7 @@ class _SharedSettings:
     night_start: str
     night_end: str
     night_padding_minutes: int
+    night_enabled: bool
     mqtt_host: str
     mqtt_port: int
     mqtt_username: str | None
@@ -346,10 +361,14 @@ def _env_float(
     return value
 
 
-def _env_flag(environ: Mapping[str, str], name: str) -> bool:
+def _env_flag(
+    environ: Mapping[str, str],
+    name: str,
+    default: _FlagDefault = _FlagDefault.OFF,
+) -> bool:
     raw = _raw(environ, name)
     if raw is None:
-        return False
+        return bool(default.value)
 
     lowered = raw.lower()
     if lowered in _TRUE_VALUES:
@@ -485,6 +504,7 @@ def _load_shared(env: Mapping[str, str]) -> _SharedSettings:
     padding = _env_int(
         env, ENV_NIGHT_PADDING, DEFAULT_NIGHT_PADDING_MINUTES, *RANGE_NIGHT_PADDING
     )
+    night_enabled = _env_flag(env, ENV_NIGHT_ENABLED, _FlagDefault.ON)
 
     # MQTT connection and Home Assistant discovery are shared.
     mqtt_host = _env_str(env, ENV_MQTT_HOST, DEFAULT_MQTT_HOST)
@@ -517,6 +537,7 @@ def _load_shared(env: Mapping[str, str]) -> _SharedSettings:
         night_start=night_start,
         night_end=night_end,
         night_padding_minutes=padding,
+        night_enabled=night_enabled,
         mqtt_host=mqtt_host,
         mqtt_port=mqtt_port,
         mqtt_username=mqtt_username,
@@ -560,6 +581,12 @@ def _load_camera_defaults(env: Mapping[str, str]) -> _CameraDefaults:
             DEFAULT_GLARE_BLOB_RATIO_THRESHOLD,
             *RANGE_GLARE_RATIO,
         ),
+        glare_max_color_ratio=_env_float(
+            env,
+            ENV_GLARE_MAX_COLOR,
+            DEFAULT_GLARE_MAX_COLOR_RATIO,
+            *RANGE_GLARE_RATIO,
+        ),
         glare_on_seconds=_env_float(
             env, ENV_GLARE_ON, DEFAULT_GLARE_ON_SECONDS, *RANGE_GLARE_TIME
         ),
@@ -595,6 +622,7 @@ def _legacy_camera(
         stall_timeout_seconds=defaults.stall_timeout_seconds,
         glare_pixel_threshold=defaults.glare_pixel_threshold,
         glare_blob_ratio_threshold=defaults.glare_blob_ratio_threshold,
+        glare_max_color_ratio=defaults.glare_max_color_ratio,
         glare_on_seconds=defaults.glare_on_seconds,
         glare_off_seconds=defaults.glare_off_seconds,
         mqtt_topic=topic,
@@ -679,6 +707,12 @@ def _named_camera(
             cam_env,
             name("GLARE_BLOB_RATIO_THRESHOLD"),
             defaults.glare_blob_ratio_threshold,
+            *RANGE_GLARE_RATIO,
+        ),
+        glare_max_color_ratio=_env_float(
+            cam_env,
+            name("GLARE_MAX_COLOR_RATIO"),
+            defaults.glare_max_color_ratio,
             *RANGE_GLARE_RATIO,
         ),
         glare_on_seconds=_env_float(
@@ -778,6 +812,7 @@ def load_config(environ: Mapping[str, str] | None = None) -> Config:
         night_start=shared.night_start,
         night_end=shared.night_end,
         night_padding_minutes=shared.night_padding_minutes,
+        night_enabled=shared.night_enabled,
         mqtt_host=shared.mqtt_host,
         mqtt_port=shared.mqtt_port,
         mqtt_username=shared.mqtt_username,

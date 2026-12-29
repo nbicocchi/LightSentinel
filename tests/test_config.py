@@ -43,8 +43,8 @@ class ConfigDefaultsTests(unittest.TestCase):
         self.assertTrue(self.cfg.night_enabled)
 
     def test_detection_defaults(self):
-        self.assertEqual(self.cfg.glare_pixel_threshold, 235)
-        self.assertEqual(self.cfg.glare_rise_threshold, 0.005)
+        self.assertEqual(self.cfg.glare_pixel_threshold, 180)
+        self.assertEqual(self.cfg.glare_rise_threshold, 0.001)
         self.assertEqual(self.cfg.glare_cooldown_seconds, 60.0)
 
     def test_mqtt_defaults(self):

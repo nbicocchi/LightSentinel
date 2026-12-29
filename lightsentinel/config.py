@@ -20,6 +20,7 @@ from .night import (
     parse_hhmm,
 )
 from .redact import redact_rtsp_url
+from .stream import Transport
 
 PREFIX = "LS_"
 _CLIENT_ID_PART_MAX = 24
@@ -30,11 +31,6 @@ _MQTT_WILDCARDS = ("+", "#", "\x00")
 
 class ConfigError(ValueError):
     """Missing or invalid configuration value."""
-
-
-class Transport(StrEnum):
-    TCP = "tcp"
-    UDP = "udp"
 
 
 class PayloadFormat(StrEnum):
@@ -62,6 +58,7 @@ class _FlagDefault(Enum):
 
 
 # Environment variable names (part of the configuration contract).
+ENV_TZ = "TZ"
 ENV_RTSP_URL = f"{PREFIX}RTSP_URL"
 ENV_RTSP_TRANSPORT = f"{PREFIX}RTSP_TRANSPORT"
 ENV_SAMPLE_FPS = f"{PREFIX}SAMPLE_FPS"
@@ -103,8 +100,8 @@ DEFAULT_STALL_TIMEOUT_SECONDS = 15.0
 DEFAULT_LOG_LEVEL = LogLevel.INFO
 DEFAULT_CAMERA_NAME = "camera"
 DEFAULT_TIMEZONE = "UTC"
-DEFAULT_GLARE_PIXEL_THRESHOLD = 235
-DEFAULT_GLARE_RISE_THRESHOLD = 0.005
+DEFAULT_GLARE_PIXEL_THRESHOLD = 180
+DEFAULT_GLARE_RISE_THRESHOLD = 0.001
 DEFAULT_GLARE_COOLDOWN_SECONDS = 60.0
 DEFAULT_MQTT_HOST = "localhost"
 DEFAULT_MQTT_PORT = 1883
@@ -312,7 +309,7 @@ def _parse_topic(environ: Mapping[str, str], name: str, default: str) -> str:
 def _resolve_timezone(environ: Mapping[str, str]) -> str:
     tz_name = _raw(environ, ENV_TIMEZONE)
     if tz_name is None:
-        tz_env = environ.get("TZ", "").strip()
+        tz_env = environ.get(ENV_TZ, "").strip()
         tz_name = tz_env.lstrip(":") if tz_env else DEFAULT_TIMEZONE
 
     try:

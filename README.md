@@ -66,8 +66,8 @@ Night window crosses midnight when end <= start. Start inclusive, end exclusive.
 | `LS_FRAME_WIDTH` / `LS_FRAME_HEIGHT` | `160` / `90` | Grayscale frame size |
 | `LS_WARMUP_SECONDS` | `8` | Seconds ignored after first frame |
 | `LS_RTSP_STALL_TIMEOUT_SECONDS` | `15` | No-frame timeout before ffmpeg restart |
-| `LS_GLARE_PIXEL_THRESHOLD` | `235` | Saturated pixel luma (0–255) |
-| `LS_GLARE_RISE_THRESHOLD` | `0.005` | Minimum total blob area rise over previous frame (0–1) |
+| `LS_GLARE_PIXEL_THRESHOLD` | `180` | Saturated pixel luma (0–255) |
+| `LS_GLARE_RISE_THRESHOLD` | `0.001` | Minimum total blob area rise over previous frame (0–1) |
 | `LS_GLARE_COOLDOWN_SECONDS` | `60` | Silence after ON before another ON (0–86400) |
 | `LS_MQTT_TOPIC` | `lightsentinel/glare` | Event topic |
 | `LS_MQTT_QOS` | `1` | QoS 0, 1 or 2 |

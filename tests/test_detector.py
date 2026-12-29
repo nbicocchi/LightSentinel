@@ -57,7 +57,9 @@ class AnalyzeFrameTests(unittest.TestCase):
 
 class GlareThresholdsTests(unittest.TestCase):
     def setUp(self):
-        self.thresholds = GlareThresholds(pixel_luma=235, rise=0.005)
+        self.thresholds = GlareThresholds(
+            pixel_luma=235, rise=0.005, cooldown_seconds=60.0
+        )
 
     def test_jump(self):
         self.assertTrue(
@@ -199,6 +201,31 @@ class GlareDetectorTests(unittest.TestCase):
         self.assertIsNotNone(again)
         assert again is not None
         self.assertEqual(again.state, EventState.ON)
+
+    def test_soft_light_blob(self):
+        # 5x5 patch at luma 190: visible soft lamp, below old 235 threshold.
+        frame = make_frame(160, 90, [])
+        data = bytearray(frame)
+        for y in range(20, 25):
+            for x in range(20, 25):
+                data[y * 160 + x] = 190
+        metrics = analyze_frame(bytes(data), 160, 90, pixel_threshold=180)
+        self.assertEqual(round(metrics.blob_ratio * 14400), 25)
+        detector = GlareDetector(
+            GlareThresholds(
+                pixel_luma=180, rise=0.001, cooldown_seconds=60.0
+            )
+        )
+        dark = FrameMetrics(blob_ratio=0.0)
+        self.assertIsNone(detector.update(dark, 0.0))
+        event = detector.update(metrics, 1.0)
+        self.assertIsNotNone(event)
+        assert event is not None
+        self.assertEqual(event.state, EventState.ON)
+        off = detector.update(metrics, 2.0)
+        self.assertIsNotNone(off)
+        assert off is not None
+        self.assertEqual(off.state, EventState.OFF)
 
     def test_last_rise(self):
         self.assertEqual(self.detector.last_rise, 0.0)

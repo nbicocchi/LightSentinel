@@ -20,10 +20,10 @@ log = logging.getLogger(__name__)
 
 _ONLINE = "online"
 _OFFLINE = "offline"
-MQTT_KEEPALIVE_SECONDS = 30
-RECONNECT_MIN_DELAY_SECONDS = 1
-RECONNECT_MAX_DELAY_SECONDS = 60
-OFFLINE_WAIT_SECONDS = 1.0
+_MQTT_KEEPALIVE_SECONDS = 30
+_RECONNECT_MIN_DELAY_SECONDS = 1
+_RECONNECT_MAX_DELAY_SECONDS = 60
+_OFFLINE_WAIT_SECONDS = 1.0
 _HA_VALUE_TEMPLATE = "{{ value_json.state }}"
 _HA_ENTITY_NAME = "Glare"
 # Alarmo only accepts these binary_sensor classes; "light" is unsupported.
@@ -146,8 +146,8 @@ class MqttPublisher:
                 retain=_Retain.YES.value,
             )
         self._client.reconnect_delay_set(
-            min_delay=RECONNECT_MIN_DELAY_SECONDS,
-            max_delay=RECONNECT_MAX_DELAY_SECONDS,
+            min_delay=_RECONNECT_MIN_DELAY_SECONDS,
+            max_delay=_RECONNECT_MAX_DELAY_SECONDS,
         )
         self._client.on_connect = self._on_connect
         self._client.on_disconnect = self._on_disconnect
@@ -164,7 +164,7 @@ class MqttPublisher:
             self._cfg.mqtt_retain,
         )
         self._client.connect_async(
-            self._cfg.mqtt_host, self._cfg.mqtt_port, keepalive=MQTT_KEEPALIVE_SECONDS
+            self._cfg.mqtt_host, self._cfg.mqtt_port, keepalive=_MQTT_KEEPALIVE_SECONDS
         )
         self._client.loop_start()
 
@@ -179,7 +179,7 @@ class MqttPublisher:
                     retain=_Retain.YES.value,
                 )
                 try:
-                    info.wait_for_publish(timeout=OFFLINE_WAIT_SECONDS)
+                    info.wait_for_publish(timeout=_OFFLINE_WAIT_SECONDS)
                 except (RuntimeError, ValueError):
                     pass
             self._client.disconnect()

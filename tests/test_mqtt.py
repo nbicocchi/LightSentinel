@@ -21,7 +21,9 @@ from lightsentinel.mqtt_publisher import (
 
 class PayloadTests(unittest.TestCase):
     def setUp(self):
-        self.thresholds = GlareThresholds(pixel_luma=235, rise=0.005)
+        self.thresholds = GlareThresholds(
+            pixel_luma=235, rise=0.005, cooldown_seconds=60.0
+        )
         self.event_on = DetectorEvent(
             kind=EventKind.GLARE_DETECTED,
             state=EventState.ON,

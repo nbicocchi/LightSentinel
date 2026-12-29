@@ -5,8 +5,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import StrEnum
 
-DEFAULT_COOLDOWN_SECONDS = 60.0
-
 
 class EventState(StrEnum):
     ON = "ON"
@@ -27,7 +25,7 @@ class FrameMetrics:
 class GlareThresholds:
     pixel_luma: int
     rise: float
-    cooldown_seconds: float = DEFAULT_COOLDOWN_SECONDS
+    cooldown_seconds: float
 
     def is_jump(self, metrics: FrameMetrics, baseline: float) -> bool:
         """Total blob area rising fast enough versus baseline."""

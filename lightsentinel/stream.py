@@ -7,13 +7,18 @@ import logging
 import queue
 import subprocess
 import threading
-import time
 from dataclasses import dataclass
+from enum import StrEnum
 
-from .config import Transport
 from .redact import redact_text
 
 log = logging.getLogger(__name__)
+
+
+class Transport(StrEnum):
+    TCP = "tcp"
+    UDP = "udp"
+
 
 FFMPEG_BIN = "ffmpeg"
 FFMPEG_LOGLEVEL = "error"

@@ -13,7 +13,7 @@ from enum import Enum
 import paho.mqtt.client as mqtt
 
 from . import __version__
-from .config import CameraConfig, Config, DEFAULT_CAMERA_NAME, MqttQos, PayloadFormat
+from .config import Config, DEFAULT_CAMERA_NAME, MqttQos, PayloadFormat
 from .detector import DetectorEvent, EventState, GlareThresholds
 
 log = logging.getLogger(__name__)
@@ -70,7 +70,6 @@ def _build_event_payload(
         },
         "thresholds": {
             "cooldown_seconds": thresholds.cooldown_seconds,
-            "min_blob": thresholds.min_blob,
             "pixel_luma": thresholds.pixel_luma,
             "rise": thresholds.rise,
         },
@@ -82,9 +81,9 @@ def _availability_topic(topic: str) -> str:
     return f"{topic.rstrip('/')}/availability"
 
 
-def _build_ha_discovery(cfg: Config, camera: CameraConfig) -> tuple[str, str]:
+def _build_ha_discovery(cfg: Config) -> tuple[str, str]:
     """Home Assistant binary_sensor discovery topic and payload."""
-    slug = _slugify(camera.camera_id)
+    slug = _slugify(cfg.camera_name)
     unique_id = f"lightsentinel_{slug}_glare"
     config_topic = f"{cfg.ha_discovery_prefix}/binary_sensor/{unique_id}/config"
     payload: dict[str, object] = {
@@ -92,8 +91,8 @@ def _build_ha_discovery(cfg: Config, camera: CameraConfig) -> tuple[str, str]:
         "has_entity_name": True,
         "unique_id": unique_id,
         "object_id": unique_id,
-        "state_topic": camera.mqtt_topic,
-        "availability_topic": _availability_topic(camera.mqtt_topic),
+        "state_topic": cfg.mqtt_topic,
+        "availability_topic": _availability_topic(cfg.mqtt_topic),
         "payload_available": _ONLINE,
         "payload_not_available": _OFFLINE,
         "device_class": _HA_DEVICE_CLASS,
@@ -101,37 +100,34 @@ def _build_ha_discovery(cfg: Config, camera: CameraConfig) -> tuple[str, str]:
         "payload_off": EventState.OFF.value,
         "device": {
             "identifiers": [f"lightsentinel_{slug}"],
-            "name": f"LightSentinel {camera.name}",
+            "name": f"LightSentinel {cfg.camera_name}",
             "manufacturer": "LightSentinel",
             "model": "LightSentinel",
             "sw_version": __version__,
         },
     }
-    if camera.mqtt_payload_format is PayloadFormat.JSON:
+    if cfg.mqtt_payload_format is PayloadFormat.JSON:
         payload["value_template"] = _HA_VALUE_TEMPLATE
     return config_topic, json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
 
 
 class MqttPublisher:
-    """Per-camera paho wrapper: auto-reconnect, republish last state."""
+    """Paho wrapper with auto-reconnect; republishes last state on reconnect."""
 
-    def __init__(
-        self, cfg: Config, camera: CameraConfig, thresholds: GlareThresholds
-    ) -> None:
+    def __init__(self, cfg: Config, thresholds: GlareThresholds) -> None:
         self._cfg = cfg
-        self._camera = camera
         self._thresholds = thresholds
-        self._qos = camera.mqtt_qos
-        self._retain = _Retain.YES if camera.mqtt_retain else _Retain.NO
+        self._qos = cfg.mqtt_qos
+        self._retain = _Retain.YES if cfg.mqtt_retain else _Retain.NO
         self._lock = threading.Lock()
         self._connected = False
         self._stopping = False
         self._last_state_message: str | None = None
-        self._availability_topic = _availability_topic(camera.mqtt_topic)
+        self._availability_topic = _availability_topic(cfg.mqtt_topic)
 
         self._client = mqtt.Client(
             callback_api_version=mqtt.CallbackAPIVersion.VERSION2,
-            client_id=camera.mqtt_client_id,
+            client_id=cfg.mqtt_client_id,
             clean_session=True,
         )
         if cfg.mqtt_username is not None:
@@ -146,7 +142,7 @@ class MqttPublisher:
             self._client.will_set(
                 self._availability_topic,
                 _OFFLINE,
-                qos=int(camera.mqtt_qos),
+                qos=int(cfg.mqtt_qos),
                 retain=_Retain.YES.value,
             )
         self._client.reconnect_delay_set(
@@ -160,12 +156,12 @@ class MqttPublisher:
     def start(self) -> None:
         log.info(
             "[%s] Connecting MQTT %s:%s (topic %s, qos %s, retain %s)",
-            self._camera.name,
+            self._cfg.camera_name,
             self._cfg.mqtt_host,
             self._cfg.mqtt_port,
-            self._camera.mqtt_topic,
+            self._cfg.mqtt_topic,
             int(self._qos),
-            self._camera.mqtt_retain,
+            self._cfg.mqtt_retain,
         )
         self._client.connect_async(
             self._cfg.mqtt_host, self._cfg.mqtt_port, keepalive=MQTT_KEEPALIVE_SECONDS
@@ -189,7 +185,7 @@ class MqttPublisher:
             self._client.disconnect()
             self._client.loop_stop()
         except Exception as exc:  # pragma: no cover - shutdown safety
-            log.debug("[%s] MQTT shutdown error: %s", self._camera.name, exc)
+            log.debug("[%s] MQTT shutdown error: %s", self._cfg.camera_name, exc)
 
     def _publish_raw(
         self, topic: str, payload: str, *, qos: MqttQos, retain: _Retain
@@ -200,7 +196,7 @@ class MqttPublisher:
         if info.rc != mqtt.MQTT_ERR_SUCCESS:
             log.warning(
                 "[%s] MQTT publish failed on %s (code %s)",
-                self._camera.name,
+                self._cfg.camera_name,
                 topic,
                 info.rc,
             )
@@ -212,19 +208,21 @@ class MqttPublisher:
     ) -> None:
         if getattr(reason_code, "is_failure", False):
             log.warning(
-                "[%s] MQTT connection refused: %s", self._camera.name, reason_code
+                "[%s] MQTT connection refused: %s",
+                self._cfg.camera_name,
+                reason_code,
             )
             return
 
         self._connected = True
         log.info(
             "[%s] Connected to MQTT broker %s:%s",
-            self._camera.name,
+            self._cfg.camera_name,
             self._cfg.mqtt_host,
             self._cfg.mqtt_port,
         )
         if self._cfg.ha_discovery_enabled:
-            topic, payload = _build_ha_discovery(self._cfg, self._camera)
+            topic, payload = _build_ha_discovery(self._cfg)
             self._publish_raw(
                 topic, payload, qos=MqttQos.AT_LEAST_ONCE, retain=_Retain.YES
             )
@@ -239,7 +237,7 @@ class MqttPublisher:
             last_message = self._last_state_message
         if last_message is not None:
             self._publish_raw(
-                self._camera.mqtt_topic,
+                self._cfg.mqtt_topic,
                 last_message,
                 qos=self._qos,
                 retain=self._retain,
@@ -248,7 +246,7 @@ class MqttPublisher:
     def _on_connect_fail(self, _client, _userdata) -> None:
         log.warning(
             "[%s] Cannot reach MQTT broker %s:%s; will retry",
-            self._camera.name,
+            self._cfg.camera_name,
             self._cfg.mqtt_host,
             self._cfg.mqtt_port,
         )
@@ -259,11 +257,11 @@ class MqttPublisher:
         was_connected = self._connected
         self._connected = False
         if self._stopping:
-            log.debug("[%s] Disconnected from MQTT broker", self._camera.name)
+            log.debug("[%s] Disconnected from MQTT broker", self._cfg.camera_name)
         elif was_connected:
             log.warning(
                 "[%s] Disconnected from MQTT broker (%s); reconnecting",
-                self._camera.name,
+                self._cfg.camera_name,
                 reason_code,
             )
 
@@ -273,8 +271,8 @@ class MqttPublisher:
         when = timestamp or datetime.now(timezone.utc)
         payload = _build_event_payload(
             event,
-            camera_name=self._camera.name,
-            payload_format=self._camera.mqtt_payload_format,
+            camera_name=self._cfg.camera_name,
+            payload_format=self._cfg.mqtt_payload_format,
             thresholds=self._thresholds,
             timestamp=when,
         )
@@ -284,12 +282,12 @@ class MqttPublisher:
 
         if connected:
             self._publish_raw(
-                self._camera.mqtt_topic, payload, qos=self._qos, retain=self._retain
+                self._cfg.mqtt_topic, payload, qos=self._qos, retain=self._retain
             )
             return
 
         log.warning(
             "[%s] MQTT disconnected: %s event queued until reconnect",
-            self._camera.name,
+            self._cfg.camera_name,
             event.kind.value,
         )

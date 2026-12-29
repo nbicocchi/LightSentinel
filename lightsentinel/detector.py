@@ -26,16 +26,12 @@ class FrameMetrics:
 @dataclass(frozen=True)
 class GlareThresholds:
     pixel_luma: int
-    min_blob: float
     rise: float
     cooldown_seconds: float = DEFAULT_COOLDOWN_SECONDS
 
     def is_jump(self, metrics: FrameMetrics, baseline: float) -> bool:
-        """Big enough blob and rising fast enough versus baseline."""
-        return (
-            metrics.blob_ratio >= self.min_blob
-            and metrics.blob_ratio - baseline >= self.rise
-        )
+        """Total blob area rising fast enough versus baseline."""
+        return metrics.blob_ratio - baseline >= self.rise
 
 
 @dataclass(frozen=True)
@@ -45,11 +41,11 @@ class DetectorEvent:
     metrics: FrameMetrics
 
 
-def _largest_blob(mask: bytearray, width: int, height: int) -> int:
-    """Largest 4-connected component of set pixels."""
+def _sum_blobs(mask: bytearray, width: int, height: int) -> int:
+    """Sum the areas of all 4-connected components of set pixels."""
     total = width * height
     visited = bytearray(total)
-    largest = 0
+    area = 0
 
     for start in range(total):
         if not mask[start] or visited[start]:
@@ -57,10 +53,9 @@ def _largest_blob(mask: bytearray, width: int, height: int) -> int:
 
         visited[start] = 1
         stack = [start]
-        size = 0
         while stack:
             index = stack.pop()
-            size += 1
+            area += 1
             x = index % width
 
             if x > 0 and mask[index - 1] and not visited[index - 1]:
@@ -80,29 +75,27 @@ def _largest_blob(mask: bytearray, width: int, height: int) -> int:
                 visited[index + width] = 1
                 stack.append(index + width)
 
-        if size > largest:
-            largest = size
-    return largest
+    return area
 
 
 def analyze_frame(
     data: bytes, width: int, height: int, pixel_threshold: int
 ) -> FrameMetrics:
-    """Ratio of the largest saturated blob to the whole frame."""
+    """Total saturated blob area as a fraction of the whole frame."""
     total = width * height
     if width <= 0 or height <= 0 or len(data) != total:
         raise ValueError("invalid frame size")
 
     mask = bytearray(1 if value >= pixel_threshold else 0 for value in data)
-    largest = _largest_blob(mask, width, height)
-    return FrameMetrics(blob_ratio=largest / total)
+    saturated = _sum_blobs(mask, width, height)
+    return FrameMetrics(blob_ratio=saturated / total)
 
 
 class GlareDetector:
     """Jump detector: one-frame ON pulse, then OFF and cooldown silence.
 
-    A rising blob above thresholds emits ON. The next frame always emits OFF.
-    No new ON until cooldown_seconds have elapsed since the ON frame.
+    A rising total blob area above thresholds emits ON. The next frame
+    always emits OFF. No new ON until cooldown_seconds have elapsed.
     """
 
     def __init__(self, thresholds: GlareThresholds) -> None:
@@ -112,6 +105,12 @@ class GlareDetector:
         self._cooldown_until: float | None = None
         self._last_update: float | None = None
         self._last_metrics: FrameMetrics | None = None
+        self._last_rise = 0.0
+
+    @property
+    def last_rise(self) -> float:
+        """Blob ratio change versus the previous frame (last update)."""
+        return self._last_rise
 
     def reset(self) -> DetectorEvent | None:
         """Clear history; return OFF if the current output is ON."""
@@ -125,6 +124,7 @@ class GlareDetector:
         self._cooldown_until = None
         self._last_update = None
         self._last_metrics = None
+        self._last_rise = 0.0
         return event
 
     def update(
@@ -133,11 +133,19 @@ class GlareDetector:
         if self._last_update is not None and now < self._last_update:
             raise ValueError("now must be monotonic")
         self._last_update = now
+        # First reading after start/reset is always the baseline.
+        if self._prev_blob is None:
+            self._prev_blob = metrics.blob_ratio
+            self._last_metrics = metrics
+            self._last_rise = 0.0
+            return None
 
-        baseline = 0.0 if self._prev_blob is None else self._prev_blob
+        baseline = self._prev_blob
+        rise = metrics.blob_ratio - baseline
         jump = self._thresholds.is_jump(metrics, baseline)
         self._prev_blob = metrics.blob_ratio
         self._last_metrics = metrics
+        self._last_rise = rise
 
         if self._output_on:
             self._output_on = False

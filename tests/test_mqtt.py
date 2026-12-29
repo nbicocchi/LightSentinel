@@ -21,9 +21,7 @@ from lightsentinel.mqtt_publisher import (
 
 class PayloadTests(unittest.TestCase):
     def setUp(self):
-        self.thresholds = GlareThresholds(
-            pixel_luma=235, min_blob=0.005, rise=0.005
-        )
+        self.thresholds = GlareThresholds(pixel_luma=235, rise=0.005)
         self.event_on = DetectorEvent(
             kind=EventKind.GLARE_DETECTED,
             state=EventState.ON,
@@ -46,9 +44,9 @@ class PayloadTests(unittest.TestCase):
         self.assertEqual(data["timestamp"], "2026-01-15T01:02:03.456Z")
         self.assertEqual(data["metrics"]["blob_ratio"], 0.4568)
         self.assertEqual(data["thresholds"]["cooldown_seconds"], 60.0)
-        self.assertEqual(data["thresholds"]["min_blob"], 0.005)
         self.assertEqual(data["thresholds"]["rise"], 0.005)
         self.assertEqual(data["thresholds"]["pixel_luma"], 235)
+        self.assertNotIn("min_blob", data["thresholds"])
 
     def test_text_payload(self):
         on = _build_event_payload(
@@ -101,7 +99,7 @@ class DiscoveryTests(unittest.TestCase):
             LS_MQTT_PAYLOAD_FORMAT="json",
             LS_HA_DISCOVERY_PREFIX="homeassistant",
         )
-        topic, payload = _build_ha_discovery(cfg, cfg.cameras[0])
+        topic, payload = _build_ha_discovery(cfg)
         self.assertEqual(
             topic, "homeassistant/binary_sensor/lightsentinel_camera_01_glare/config"
         )
@@ -119,39 +117,27 @@ class DiscoveryTests(unittest.TestCase):
 
     def test_text_discovery(self):
         cfg = self._cfg(LS_MQTT_PAYLOAD_FORMAT="text", LS_CAMERA_NAME="Garden")
-        topic, payload = _build_ha_discovery(cfg, cfg.cameras[0])
+        topic, payload = _build_ha_discovery(cfg)
         self.assertIn("lightsentinel_garden_glare", topic)
         data = json.loads(payload)
         self.assertNotIn("value_template", data)
         self.assertEqual(data["payload_on"], "ON")
         self.assertEqual(data["payload_off"], "OFF")
 
-    def test_named_discovery(self):
-        cfg = load_config(
-            {
-                "LS_CAMERA_FRONT_RTSP_URL": "rtsp://front.local/stream",
-                "LS_CAMERA_FRONT_NAME": "Front door",
-                "LS_CAMERA_BACK_RTSP_URL": "rtsp://back.local/stream",
-                "LS_CAMERA_BACK_NAME": "Back yard",
-            }
+    def test_camera_name_discovery(self):
+        cfg = self._cfg(
+            LS_CAMERA_NAME="Annke",
+            LS_MQTT_TOPIC="lightsentinel/front/glare",
         )
-        cameras = {camera.camera_id: camera for camera in cfg.cameras}
-        front, back = cameras["FRONT"], cameras["BACK"]
-        front_topic, front_payload = _build_ha_discovery(cfg, front)
-        back_topic, back_payload = _build_ha_discovery(cfg, back)
-
-        self.assertIn("lightsentinel_front_glare", front_topic)
-        self.assertIn("lightsentinel_back_glare", back_topic)
-        front_data = json.loads(front_payload)
-        self.assertEqual(front_data["name"], "Glare")
-        self.assertTrue(front_data["has_entity_name"])
-        self.assertEqual(front_data["state_topic"], "lightsentinel/front/glare")
+        topic, payload = _build_ha_discovery(cfg)
         self.assertEqual(
-            front_data["device"]["name"], "LightSentinel Front door"
+            topic, "homeassistant/binary_sensor/lightsentinel_annke_glare/config"
         )
-        back_data = json.loads(back_payload)
-        self.assertEqual(back_data["state_topic"], "lightsentinel/back/glare")
-        self.assertNotEqual(front_data["unique_id"], back_data["unique_id"])
+        data = json.loads(payload)
+        self.assertEqual(data["unique_id"], "lightsentinel_annke_glare")
+        self.assertEqual(data["state_topic"], "lightsentinel/front/glare")
+        self.assertEqual(data["device"]["name"], "LightSentinel Annke")
+        self.assertEqual(data["device"]["identifiers"], ["lightsentinel_annke"])
 
 
 if __name__ == "__main__":

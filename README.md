@@ -11,16 +11,24 @@ total area jumps.
 
 ## Run
 
-Create `.env` in the project directory (ignored by git and Docker):
+Copy the tracked example and fill in real values:
+
+```bash
+cp .env.example .env
+```
+
+`.env` is ignored by git and Docker. Example content:
 
 ```bash
 LS_RTSP_URL='rtsp://user:password@camera.local:554/substream'
 LS_CAMERA_NAME='Annke'
 LS_MQTT_TOPIC='lightsentinel/front/glare'
-LS_MQTT_HOST='127.0.0.1'
+LS_MQTT_HOST='broker.local'
 LS_MQTT_PORT='1883'
 LS_TIMEZONE='Europe/Rome'
-LS_NIGHT_ENABLED='false'
+LS_NIGHT_ENABLED='true'
+LS_NIGHT_START='00:00'
+LS_NIGHT_END='06:00'
 LS_HA_DISCOVERY_ENABLED='true'
 ```
 
@@ -30,7 +38,19 @@ Start:
 docker compose up -d --build
 ```
 
-Compose uses host networking, so `127.0.0.1` reaches a broker on the host.
+`LS_MQTT_HOST` options:
+- broker on host: host LAN IP (not `localhost`)
+- broker container on a shared Docker network: its service/container name; attach with local `docker-compose.override.yml` (ignored by git/Docker):
+
+```yaml
+services:
+  lightsentinel:
+    networks: [mqtt-net]
+networks:
+  mqtt-net:
+    external: true
+```
+
 Restart after `.env` changes with `docker compose up -d`.
 
 ## Configuration
@@ -56,6 +76,11 @@ All variables are read at startup. Empty value = default, except
 | `LS_MQTT_CLIENT_ID` | generated | Default `lightsentinel-<camera>-<host>-<pid>` |
 
 Night window crosses midnight when end <= start. Start inclusive, end exclusive.
+Compose maps `LS_TIMEZONE` to container `TZ` for log timestamps.
+
+Notes: `LS_MQTT_PASSWORD` requires `LS_MQTT_USERNAME`; `LS_MQTT_TLS_INSECURE`
+requires `LS_MQTT_TLS=true`; `LS_RTSP_STALL_TIMEOUT_SECONDS` must exceed
+`1 / LS_SAMPLE_FPS`.
 
 ### Stream and detection
 

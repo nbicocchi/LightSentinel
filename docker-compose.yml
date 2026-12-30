@@ -4,45 +4,7 @@ services:
     image: lightsentinel:latest
     container_name: lightsentinel
     restart: unless-stopped
-    # Host network: localhost reaches the host MQTT broker.
-    network_mode: host
-    # Pass every .env variable.
     env_file:
-      - path: .env
-        required: false
+      - .env
     environment:
       TZ: "${LS_TIMEZONE:-UTC}"
-      LS_RTSP_URL: "${LS_RTSP_URL:-}"
-      LS_RTSP_TRANSPORT: "${LS_RTSP_TRANSPORT:-}"
-      LS_SAMPLE_FPS: "${LS_SAMPLE_FPS:-}"
-      LS_FRAME_WIDTH: "${LS_FRAME_WIDTH:-}"
-      LS_FRAME_HEIGHT: "${LS_FRAME_HEIGHT:-}"
-      LS_WARMUP_SECONDS: "${LS_WARMUP_SECONDS:-}"
-      LS_RTSP_STALL_TIMEOUT_SECONDS: "${LS_RTSP_STALL_TIMEOUT_SECONDS:-}"
-      LS_LOG_LEVEL: "${LS_LOG_LEVEL:-}"
-      LS_CAMERA_NAME: "${LS_CAMERA_NAME:-}"
-      # Night window
-      LS_TIMEZONE: "${LS_TIMEZONE:-}"
-      LS_NIGHT_START: "${LS_NIGHT_START:-}"
-      LS_NIGHT_END: "${LS_NIGHT_END:-}"
-      LS_NIGHT_ENABLED: "${LS_NIGHT_ENABLED:-}"
-      # Glare detection
-      LS_GLARE_PIXEL_THRESHOLD: "${LS_GLARE_PIXEL_THRESHOLD:-}"
-      LS_GLARE_RISE_THRESHOLD: "${LS_GLARE_RISE_THRESHOLD:-}"
-      LS_GLARE_COOLDOWN_SECONDS: "${LS_GLARE_COOLDOWN_SECONDS:-}"
-      # MQTT
-      LS_MQTT_HOST: "${LS_MQTT_HOST:-}"
-      LS_MQTT_PORT: "${LS_MQTT_PORT:-}"
-      LS_MQTT_USERNAME: "${LS_MQTT_USERNAME:-}"
-      LS_MQTT_PASSWORD: "${LS_MQTT_PASSWORD:-}"
-      LS_MQTT_TLS: "${LS_MQTT_TLS:-}"
-      LS_MQTT_CA_CERT: "${LS_MQTT_CA_CERT:-}"
-      LS_MQTT_TLS_INSECURE: "${LS_MQTT_TLS_INSECURE:-}"
-      LS_MQTT_CLIENT_ID: "${LS_MQTT_CLIENT_ID:-}"
-      LS_MQTT_TOPIC: "${LS_MQTT_TOPIC:-}"
-      LS_MQTT_QOS: "${LS_MQTT_QOS:-}"
-      LS_MQTT_RETAIN: "${LS_MQTT_RETAIN:-}"
-      LS_MQTT_PAYLOAD_FORMAT: "${LS_MQTT_PAYLOAD_FORMAT:-}"
-      # Home Assistant discovery (optional)
-      LS_HA_DISCOVERY_ENABLED: "${LS_HA_DISCOVERY_ENABLED:-}"
-      LS_HA_DISCOVERY_PREFIX: "${LS_HA_DISCOVERY_PREFIX:-}"
